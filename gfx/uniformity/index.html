@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hue Loop · Uniformity</title>
+    <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+    <h1>Uniformity <span>·</span> Hue Loop</h1>
+</header>
+
+<main>
+    <figure id="stage">
+        <canvas id="view" width="1200" height="800"></canvas>
+    </figure>
+
+    <section class="panel">
+        <div class="group">
+            <button id="btnStepBack" title="Previous frame (←)">−1</button>
+            <button id="btnPlay" class="primary" title="Play / pause (space)">❚❚ Pause</button>
+            <button id="btnStepFwd" title="Next frame (→)">+1</button>
+        </div>
+        <div class="group">
+            <label for="selFrames">Frames / loop</label>
+            <select id="selFrames">
+                <option value="200" selected>200 · 1.80°/frame</option>
+                <option value="360">360 · 1.00°/frame</option>
+                <option value="720">720 · 0.50°/frame</option>
+                <option value="1440">1440 · 0.25°/frame</option>
+            </select>
+            <label class="check"><input type="checkbox" id="chkSmooth"> smooth interpolation</label>
+        </div>
+        <div class="group">
+            <label for="rngSpeed">Speed</label>
+            <input type="range" id="rngSpeed" min="1" max="120" step="1" value="15">
+            <span class="val" id="speedVal">15 f/s</span>
+        </div>
+        <div class="group">
+            <label class="filebtn"><button type="button">Load image</button><input type="file" id="fileInput" accept="image/*"></label>
+            <button type="button" id="btnResetImage" hidden>Reset image</button>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div id="swatch"></div>
+        <span class="readout" id="frameOut">FRAME 001/200</span>
+        <span class="readout" id="hueOut">HUE +000.0°</span>
+        <div class="group" style="flex:1;">
+            <label for="rngScrub">Scrub</label>
+            <input type="range" class="wide" id="rngScrub" min="0" max="359.99" step="0.01" value="0">
+        </div>
+    </section>
+
+    <canvas id="ticks" height="46"></canvas>
+
+    <hr>
+
+    <p class="note">
+        <b>How it works.</b> The source picture is converted pixel-per-pixel in HSL space and only the
+        <b>hue</b> channel is rotated — saturation and lightness stay untouched — then converted back to RGB.
+        The loop runs <code>200 frames × 1.8° = 360°</code>, so frame 200 wraps seamlessly into frame 1.
+        The transform executes entirely in your browser: a WebGL fragment shader (<code>rgb→hsl→+Δh→hsl→rgb</code>)
+        with an automatic CPU canvas fallback.
+    </p>
+
+    <p class="note">
+        <b>Want it smoother?</b> Enable <b>smooth interpolation</b> (fractional
+        frame positions) or investigate more frames — 360 / 720 / 1440 steps per loop — the strip below shows
+        every frame of the current loop with the playhead marker.
+    </p>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
