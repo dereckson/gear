@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <title>Event Horizon Orbit — Black Hole Clock</title>
+    <link rel="preconnect" href="https://assets.dereckson.be">
+    <link rel="stylesheet" href="https://assets.dereckson.be/fonts/orbitron/font.css">
+    <link rel="stylesheet" href="https://assets.dereckson.be/fonts/space-grotesk/font.css">
+    <style>
+        :root{
+            --gold:#FFD166;
+            --pink:#FF6FA5;
+            --cyan:#5FE3FF;
+            --ink:rgba(0,0,0,.55);
+            --line:rgba(255,255,255,.14);
+            --mono:'Orbitron Variable','Orbitron',ui-monospace,'SFMono-Regular',Menlo,monospace;
+            --sans:'Space Grotesk Variable','Space Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif;
+        }
+        *{box-sizing:border-box}
+        html,body{height:100%;margin:0;background:#04010a;overflow:hidden;
+            font-family:var(--sans);color:#fff;-webkit-font-smoothing:antialiased}
+        canvas#bh{
+            position:fixed;inset:0;display:block;width:100vw;height:100vh;
+        }
+
+        /* ---------- HUD ---------- */
+        .hud{
+            position:fixed;top:clamp(14px,2.4vw,28px);left:clamp(14px,2.4vw,28px);
+            padding:14px 18px 15px;min-width:214px;
+            background:var(--ink);
+            -webkit-backdrop-filter:blur(10px) saturate(140%);
+            backdrop-filter:blur(10px) saturate(140%);
+            border:1px solid var(--line);border-radius:16px;
+            box-shadow:0 18px 50px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.07);
+            user-select:none;pointer-events:none;
+        }
+        .hud-label{
+            margin:0 0 6px;font-size:10px;letter-spacing:.26em;text-transform:uppercase;
+            color:rgba(255,255,255,.5);font-weight:500;
+        }
+        .hud-time{
+            margin:0;font-family:var(--mono);font-weight:700;
+            font-size:clamp(26px,4.2vw,40px);line-height:1;letter-spacing:.06em;
+            font-variant-numeric:tabular-nums;
+            text-shadow:0 0 22px rgba(255,255,255,.35);
+        }
+        .hud-time .sep{opacity:.45;animation:blink 2s steps(1,end) infinite}
+        @keyframes blink{0%,55%{opacity:.45}56%,100%{opacity:.15}}
+        .hud-date{
+            margin:7px 0 0;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;
+            color:rgba(255,255,255,.42);
+        }
+        .legend{
+            list-style:none;display:flex;gap:14px;margin:13px 0 0;padding:11px 0 0;
+            border-top:1px solid rgba(255,255,255,.1);
+        }
+        .legend li{display:flex;align-items:center;gap:6px;font-size:10px;
+            letter-spacing:.13em;text-transform:uppercase;color:rgba(255,255,255,.62)}
+        .dot{
+            width:8px;height:8px;border-radius:50%;background:var(--c);
+            box-shadow:0 0 10px var(--c),0 0 20px color-mix(in srgb,var(--c) 60%,transparent);
+        }
+
+        .sr-only{
+            position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+            clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0;
+        }
+
+        @media (prefers-reduced-motion: reduce){
+            .hud-time .sep{animation:none}
+        }
+        @media (max-width:520px){
+            .hud{min-width:0;padding:11px 14px 12px}
+            .legend{gap:10px}
+        }
+    </style>
+</head>
+<body>
+
+<canvas id="bh" role="img"
+        aria-describedby="bh-desc"
+        aria-label="Black hole clock loading."></canvas>
+
+<section class="hud" aria-hidden="true">
+    <p class="hud-label">Event Horizon Orbit</p>
+    <p class="hud-time" id="clockText">00<span class="sep">:</span>00<span class="sep">:</span>00</p>
+    <p class="hud-date" id="dateText">Local time</p>
+    <ul class="legend">
+        <li><span class="dot" style="--c:var(--gold)"></span>Hours</li>
+        <li><span class="dot" style="--c:var(--pink)"></span>Minutes</li>
+        <li><span class="dot" style="--c:var(--cyan)"></span>Seconds</li>
+    </ul>
+</section>
+
+<p id="bh-desc" class="sr-only">
+    An animated black hole clock. The event horizon is a solid black disc ringed by bright photon rings
+    and a swirling accretion disk. Three concentric glowing arcs orbit the hole: a gold arc marks the hour,
+    a pink arc marks the minute, and a cyan arc marks the second. Twelve white hour marks sit on the outer edge.
+</p>
+<p id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+
+<script>
+    (() => {
+        'use strict';
+
+        /* ======================================================================
+           Constants & helpers
+           ====================================================================== */
+        const TAU = Math.PI * 2;
+        const pad = n => String(n).padStart(2, '0');
+        const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+        const lerp = (a, b, t) => a + (b - a) * t;
+        const rnd = (a, b) => a + Math.random() * (b - a);
+        function mix(c1, c2, t) {
+            return [Math.round(lerp(c1[0], c2[0], t)), Math.round(lerp(c1[1], c2[1], t)), Math.round(lerp(c1[2], c2[2], t))];
+        }
+        const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+
+        const DISK_RAMP = [[255, 250, 236], [255, 200, 118], [255, 120, 56], [186, 92, 255]];
+        function diskColorAt(t) {
+            t = clamp(t, 0, 1);
+            const seg = t * (DISK_RAMP.length - 1);
+            const i = Math.min(DISK_RAMP.length - 2, Math.floor(seg));
+            return mix(DISK_RAMP[i], DISK_RAMP[i + 1], seg - i);
+        }
+
+        const STAR_TINTS = ['255,255,255', '223,233,255', '255,243,224', '207,232,255', '255,226,205', '232,214,255'];
+        const NEBULA_COLORS = [
+            [124, 58, 237], [236, 72, 153], [34, 211, 238], [59, 130, 246],
+            [249, 115, 22], [168, 85, 247], [16, 185, 129]
+        ];
+
+        /* ======================================================================
+           DOM
+           ====================================================================== */
+        const canvas   = document.getElementById('bh');
+        const ctx      = canvas.getContext('2d', { alpha: false });
+        const clockEl  = document.getElementById('clockText');
+        const dateEl   = document.getElementById('dateText');
+        const liveEl   = document.getElementById('live');
+
+        /* ======================================================================
+           State
+           ====================================================================== */
+        let W = 0, H = 0, DPR = 1, cx = 0, cy = 0, U = 0;
+        let coreR = 0, diskIn = 0, diskOut = 0, distortR = 0;
+
+        let stars = [], nebula = [], filaments = [], sparks = [];
+
+        let reduced = false;
+        let rafId = null, timerId = null, lastTs = 0, clockT = 0;
+        let lastHudText = '', lastAria = '', lastLiveMin = -1;
+
+        const HAND_SPECS = [
+            { name: 'hour',   color: [255, 209, 102], rK: 0.615, w: 6.0, arc: 0.30, echoA: 0.30 },
+            { name: 'minute', color: [255, 111, 165], rK: 0.745, w: 4.4, arc: 0.245, echoA: 0.30 },
+            { name: 'second', color: [ 95, 227, 255], rK: 0.868, w: 3.0, arc: 0.19, echoA: 0.34 }
+        ];
+
+        /* ======================================================================
+           Layout / world building
+           ====================================================================== */
+        function resize() {
+            DPR = Math.min(window.devicePixelRatio || 1, 2);
+            W = window.innerWidth;
+            H = window.innerHeight;
+            canvas.width  = Math.max(1, Math.round(W * DPR));
+            canvas.height = Math.max(1, Math.round(H * DPR));
+            canvas.style.width  = W + 'px';
+            canvas.style.height = H + 'px';
+            ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+            cx = W / 2;
+            cy = H / 2;
+            U  = Math.min(W, H) * 0.47;
+
+            coreR    = U * 0.155;
+            diskIn   = coreR * 1.45;
+            diskOut  = U * 0.545;
+            distortR = U * 1.25;
+
+            buildStars();
+            buildNebula();
+            buildDisk();
+            buildSparks();
+        }
+
+        function buildStars() {
+            const count = Math.round(clamp((W * H) / 2300, 260, 620));
+            stars = new Array(count);
+            for (let i = 0; i < count; i++) {
+                let x = 0, y = 0, d = 0, tries = 0;
+                do {
+                    x = Math.random() * W;
+                    y = Math.random() * H;
+                    d = Math.hypot(x - cx, y - cy);
+                    tries++;
+                } while (d < coreR * 1.18 && tries < 12);
+
+                const big = Math.random() < 0.12;
+                stars[i] = {
+                    x: x, y: y, d: d,
+                    size: big ? rnd(1.3, 2.3) : rnd(0.5, 1.15),
+                    big: big,
+                    a: rnd(0.25, 1) * (big ? 1 : 0.85),
+                    c: STAR_TINTS[(Math.random() * STAR_TINTS.length) | 0],
+                    tw: rnd(0.6, 2.6),
+                    ph: rnd(0, TAU)
+                };
+            }
+        }
+
+        function buildNebula() {
+            const n = 7;
+            nebula = new Array(n);
+            for (let i = 0; i < n; i++) {
+                const ang = rnd(0, TAU);
+                const dist = rnd(0.05, 0.85) * Math.max(W, H) * 0.55;
+                nebula[i] = {
+                    bx: cx + Math.cos(ang) * dist,
+                    by: cy + Math.sin(ang) * dist,
+                    r: rnd(0.35, 1.05) * Math.max(W, H) * 0.55,
+                    c: NEBULA_COLORS[(Math.random() * NEBULA_COLORS.length) | 0],
+                    a: rnd(0.10, 0.26),
+                    drift: rnd(6, 34)
+                };
+            }
+        }
+
+        function buildDisk() {
+            const n = Math.round(clamp(U * 0.55, 90, 230));
+            filaments = new Array(n);
+            for (let i = 0; i < n; i++) {
+                const t = Math.pow(Math.random(), 0.72);            // bias toward the inner disk
+                const r = diskIn + (diskOut - diskIn) * t;
+                const speed = 0.62 * Math.pow((coreR * 2) / r, 1.5); // Keplerian shear
+                filaments[i] = {
+                    r: r,
+                    a: rnd(0, TAU),
+                    len: rnd(0.12, 0.55) + t * rnd(0.25, 1.05),
+                    w: rnd(0.55, 2.1) * (1 - t * 0.35),
+                    c: diskColorAt(t * 0.96 + rnd(-0.05, 0.05)),
+                    alpha: lerp(0.52, 0.13, t) * rnd(0.55, 1.25),
+                    sp: speed,
+                    wob: rnd(0, TAU),
+                    wobA: rnd(0.4, 1.5),
+                    t: t
+                };
+            }
+        }
+
+        function buildSparks() {
+            const n = Math.round(clamp(U * 0.22, 40, 92));
+            sparks = new Array(n);
+            for (let i = 0; i < n; i++) sparks[i] = spawnSpark(true);
+        }
+
+        function spawnSpark(randomAge) {
+            const r = diskIn + Math.pow(Math.random(), 1.6) * (diskOut - diskIn) * 0.85;
+            const dir = Math.random() < 0.85 ? 1 : -1;
+            const life = rnd(0.55, 1.7);
+            const warm = Math.random() < 0.78;
+            return {
+                r: r,
+                a: rnd(0, TAU),
+                vr: rnd(55, 235),
+                dir: dir,
+                life: randomAge ? rnd(0, life) : life,
+                max: life,
+                w: rnd(0.7, 1.9),
+                c: warm ? [255, rnd(190, 240) | 0, rnd(120, 200) | 0] : [140, 230, 255]
+            };
+        }
+
+        /* ======================================================================
+           Update
+           ====================================================================== */
+        function update(dt) {
+            if (reduced) return;   // frozen matter: no swirling, no scattering
+
+            clockT += dt;
+
+            for (let i = 0; i < filaments.length; i++) {
+                const f = filaments[i];
+                f.a += f.sp * dt;
+                f.wob += f.wobA * dt;
+                if (f.a > TAU) f.a -= TAU;
+            }
+
+            for (let i = 0; i < sparks.length; i++) {
+                const s = sparks[i];
+                s.life -= dt;
+                s.r += s.vr * dt;
+                s.a += s.dir * 0.85 * Math.pow((coreR * 2) / Math.max(s.r, coreR), 1.5) * dt;
+                if (s.life <= 0 || s.r > diskOut * 1.55) sparks[i] = spawnSpark(false);
+            }
+        }
+
+        /* ======================================================================
+           Render pieces
+           ====================================================================== */
+        function drawBackground() {
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1;
+            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.78);
+            g.addColorStop(0.00, '#030108');
+            g.addColorStop(0.14, '#0a0316');
+            g.addColorStop(0.36, '#180733');
+            g.addColorStop(0.62, '#2a0b52');
+            g.addColorStop(0.84, '#3a1063');
+            g.addColorStop(1.00, '#1a0637');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, W, H);
+        }
+
+        function drawNebula() {
+            ctx.globalCompositeOperation = 'screen';
+            for (let i = 0; i < nebula.length; i++) {
+                const n = nebula[i];
+                const nx = n.bx + Math.cos(i) * n.drift;
+                const ny = n.by + Math.sin(i) * n.drift;
+                const g = ctx.createRadialGradient(nx, ny, 0, nx, ny, n.r);
+                g.addColorStop(0.00, rgba(n.c, n.a));
+                g.addColorStop(0.32, rgba(n.c, n.a * 0.42));
+                g.addColorStop(0.68, rgba(n.c, n.a * 0.12));
+                g.addColorStop(1.00, 'rgba(0,0,0,0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(nx, ny, n.r, 0, TAU);
+                ctx.fill();
+            }
+            ctx.globalCompositeOperation = 'source-over';
+        }
+
+        function drawStars() {
+            ctx.globalCompositeOperation = 'lighter';
+            for (let i = 0; i < stars.length; i++) {
+                const s = stars[i];
+                if (s.d < coreR * 1.06) continue;
+
+                let tw = 1;
+                if (!reduced) tw = 0.58 + 0.42 * Math.sin(clockT * s.tw + s.ph);
+                const al = clamp(s.a * tw, 0, 1);
+
+                if (s.d < distortR) {
+                    // spatial distortion: radial stretching that grows toward the horizon
+                    const k = 1 - s.d / distortR;
+                    const stretch = 1 + k * k * 9;
+                    const len = s.size * stretch * 1.9;
+                    const ux = (s.x - cx) / s.d, uy = (s.y - cy) / s.d;
+                    ctx.strokeStyle = 'rgba(' + s.c + ',' + (al * (0.55 + k * 0.45)).toFixed(3) + ')';
+                    ctx.lineWidth = Math.max(0.5, s.size * (0.9 - k * 0.25));
+                    ctx.beginPath();
+                    ctx.moveTo(s.x - ux * len * 0.5, s.y - uy * len * 0.5);
+                    ctx.lineTo(s.x + ux * len * 0.5, s.y + uy * len * 0.5);
+                    ctx.stroke();
+                } else {
+                    ctx.globalAlpha = al;
+                    ctx.fillStyle = 'rgb(' + s.c + ')';
+                    if (s.big) {
+                        ctx.beginPath();
+                        ctx.arc(s.x, s.y, s.size, 0, TAU);
+                        ctx.fill();
+                    } else {
+                        ctx.fillRect(s.x, s.y, s.size, s.size);
+                    }
+                }
+            }
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'source-over';
+        }
+
+        function drawDisk() {
+            ctx.globalCompositeOperation = 'lighter';
+
+            // soft volumetric base glow of the disk
+            const g = ctx.createRadialGradient(cx, cy, diskIn * 0.62, cx, cy, diskOut * 1.18);
+            g.addColorStop(0.00, 'rgba(255,150,60,0)');
+            g.addColorStop(0.18, 'rgba(255,178,96,0.20)');
+            g.addColorStop(0.42, 'rgba(255,120,54,0.13)');
+            g.addColorStop(0.72, 'rgba(170,80,255,0.07)');
+            g.addColorStop(1.00, 'rgba(120,50,220,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(cx, cy, diskOut * 1.18, 0, TAU);
+            ctx.fill();
+
+            // filament arcs
+            ctx.lineCap = 'butt';
+            for (let i = 0; i < filaments.length; i++) {
+                const f = filaments[i];
+                const abs = f.a;
+                // relativistic Doppler beaming: one side of the disk burns brighter
+                const beam = 0.55 + 0.75 * (0.5 + 0.5 * Math.cos(abs - 0.6));
+                const wob = reduced ? 1 : (0.86 + 0.14 * Math.sin(f.wob));
+                const a = clamp(f.alpha * beam * wob, 0, 0.95);
+                ctx.strokeStyle = rgba(f.c, a.toFixed(3));
+                ctx.lineWidth = f.w;
+                ctx.beginPath();
+                ctx.arc(cx, cy, f.r, abs, abs + f.len);
+                ctx.stroke();
+            }
+
+            // fast scattering sparks
+            for (let i = 0; i < sparks.length; i++) {
+                const s = sparks[i];
+                const k = clamp(s.life / s.max, 0, 1);
+                const a = k * k * 0.9;
+                if (a <= 0.01) continue;
+                const ang = s.a;
+                const rPrev = Math.max(coreR * 1.05, s.r - s.vr * 0.045);
+                const aPrev = ang - s.dir * 0.05;
+                ctx.strokeStyle = rgba(s.c, a.toFixed(3));
+                ctx.lineWidth = s.w;
+                ctx.beginPath();
+                ctx.moveTo(cx + Math.cos(aPrev) * rPrev, cy + Math.sin(aPrev) * rPrev);
+                ctx.lineTo(cx + Math.cos(ang) * s.r, cy + Math.sin(ang) * s.r);
+                ctx.stroke();
+            }
+
+            ctx.globalCompositeOperation = 'source-over';
+        }
+
+        function drawCore() {
+            // gravitational lensing shadow spilling over the inner disk
+            const g = ctx.createRadialGradient(cx, cy, coreR * 0.82, cx, cy, coreR * 2.75);
+            g.addColorStop(0.00, 'rgba(0,0,0,0.94)');
+            g.addColorStop(0.38, 'rgba(0,0,0,0.55)');
+            g.addColorStop(0.72, 'rgba(0,0,0,0.18)');
+            g.addColorStop(1.00, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(cx, cy, coreR * 2.75, 0, TAU);
+            ctx.fill();
+
+            // the event horizon itself
+            ctx.fillStyle = '#000000';
+            ctx.beginPath();
+            ctx.arc(cx, cy, coreR, 0, TAU);
+            ctx.fill();
+        }
+
+        function drawPhotonRings() {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineCap = 'butt';
+            const rings = [
+                { r: coreR * 1.012, w: 1.9, c: 'rgba(255,255,255,0.95)', blur: 20 },
+                { r: coreR * 1.062, w: 1.25, c: 'rgba(255,226,178,0.80)', blur: 24 },
+                { r: coreR * 1.118, w: 0.95, c: 'rgba(255,158,86,0.55)', blur: 18 },
+                { r: coreR * 1.185, w: 0.7,  c: 'rgba(178,124,255,0.34)', blur: 14 }
+            ];
+            for (let i = 0; i < rings.length; i++) {
+                const rg = rings[i];
+                ctx.shadowBlur = rg.blur;
+                ctx.shadowColor = rg.c;
+                ctx.strokeStyle = rg.c;
+                ctx.lineWidth = rg.w;
+                ctx.beginPath();
+                ctx.arc(cx, cy, rg.r, 0, TAU);
+                ctx.stroke();
+                // second pass intensifies the thin bright line
+                ctx.lineWidth = rg.w * 0.55;
+                ctx.beginPath();
+                ctx.arc(cx, cy, rg.r, 0, TAU);
+                ctx.stroke();
+            }
+            // brighter beamed side of the photon ring
+            ctx.shadowBlur = 26;
+            ctx.shadowColor = 'rgba(255,240,210,0.9)';
+            ctx.strokeStyle = 'rgba(255,252,244,0.85)';
+            ctx.lineWidth = 2.1;
+            ctx.beginPath();
+            ctx.arc(cx, cy, coreR * 1.012, 2.1, 4.4);
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function drawHourMarks() {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineCap = 'round';
+
+            ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(cx, cy, U * 0.985, 0, TAU);
+            ctx.stroke();
+
+            for (let i = 0; i < 12; i++) {
+                const major = (i % 3 === 0);
+                const a = -Math.PI / 2 + i * (TAU / 12);
+                const r0 = U * (major ? 0.905 : 0.928);
+                const r1 = U * 0.968;
+                const ca = Math.cos(a), sa = Math.sin(a);
+                ctx.strokeStyle = major ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.46)';
+                ctx.lineWidth = major ? 2.4 : 1.3;
+                ctx.shadowBlur = major ? 14 : 7;
+                ctx.shadowColor = 'rgba(255,255,255,0.75)';
+                ctx.beginPath();
+                ctx.moveTo(cx + ca * r0, cy + sa * r0);
+                ctx.lineTo(cx + ca * r1, cy + sa * r1);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        function drawHands(d) {
+            const ms = d.getMilliseconds();
+            const sec = d.getSeconds() + ms / 1000;
+            const min = d.getMinutes() + sec / 60;
+            const hr  = (d.getHours() % 12) + min / 60;
+            const fracs = [hr / 12, min / 60, sec / 60];
+
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const base = -Math.PI / 2;
+
+            for (let i = 0; i < HAND_SPECS.length; i++) {
+                const sp = HAND_SPECS[i];
+                const frac = fracs[i];
+                const R = U * sp.rK;
+                const c = sp.color;
+                const A = base + frac * TAU;
+
+                // faint orbit guide
+                ctx.shadowBlur = 0;
+                ctx.strokeStyle = rgba(c, 0.09);
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.arc(cx, cy, R, 0, TAU);
+                ctx.stroke();
+
+                // ---- Echo: historical trailing path, brightest just behind the hand
+                const segs = 44;
+                ctx.lineCap = 'butt';
+                ctx.lineWidth = sp.w * 0.5;
+                for (let s = 0; s < segs; s++) {
+                    const t0 = s / segs, t1 = (s + 1) / segs;
+                    const p = Math.pow(t0, 3.1);
+                    if (p < 0.004) continue;
+                    ctx.strokeStyle = rgba(c, (sp.echoA * p).toFixed(3));
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, R, base + frac * t0 * TAU, base + frac * t1 * TAU);
+                    ctx.stroke();
+                }
+
+                // ---- Spoke: from the photon ring out to the hand
+                const inner = coreR * 1.20;
+                const outer = R - sp.w * 1.1;
+                const ca = Math.cos(A), sa = Math.sin(A);
+                const x0 = cx + ca * inner, y0 = cy + sa * inner;
+                const x1 = cx + ca * outer, y1 = cy + sa * outer;
+                const lg = ctx.createLinearGradient(x0, y0, x1, y1);
+                lg.addColorStop(0.00, rgba(c, 0));
+                lg.addColorStop(0.45, rgba(c, 0.10));
+                lg.addColorStop(1.00, rgba(c, 0.5));
+                ctx.strokeStyle = lg;
+                ctx.lineWidth = 1.15;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(x0, y0);
+                ctx.lineTo(x1, y1);
+                ctx.stroke();
+
+                // ---- Glowing arc path
+                const tail = A - sp.arc;
+                ctx.lineCap = 'round';
+                ctx.shadowColor = rgba(c, 0.95);
+
+                ctx.shadowBlur = 26;
+                ctx.strokeStyle = rgba(c, 0.13);
+                ctx.lineWidth = sp.w * 2.6;
+                ctx.beginPath(); ctx.arc(cx, cy, R, tail, A); ctx.stroke();
+
+                ctx.shadowBlur = 18;
+                ctx.strokeStyle = rgba(c, 0.95);
+                ctx.lineWidth = sp.w;
+                ctx.beginPath(); ctx.arc(cx, cy, R, tail, A); ctx.stroke();
+
+                ctx.shadowBlur = 10;
+                ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+                ctx.lineWidth = Math.max(0.8, sp.w * 0.32);
+                ctx.beginPath(); ctx.arc(cx, cy, R, A - sp.arc * 0.62, A); ctx.stroke();
+                ctx.shadowBlur = 0;
+
+                // ---- Beacon at the end of the orbit
+                const bx = cx + ca * R, by = cy + sa * R;
+                const bg = ctx.createRadialGradient(bx, by, 0, bx, by, sp.w * 7);
+                bg.addColorStop(0.00, 'rgba(255,255,255,0.95)');
+                bg.addColorStop(0.18, rgba(c, 0.72));
+                bg.addColorStop(0.55, rgba(c, 0.18));
+                bg.addColorStop(1.00, rgba(c, 0));
+                ctx.fillStyle = bg;
+                ctx.beginPath(); ctx.arc(bx, by, sp.w * 7, 0, TAU); ctx.fill();
+
+                ctx.shadowBlur = 22;
+                ctx.shadowColor = rgba(c, 1);
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.arc(bx, by, sp.w * 0.72, 0, TAU); ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+            ctx.restore();
+        }
+
+        /* ======================================================================
+           HUD + accessibility text
+           ====================================================================== */
+        function updateHUD(d) {
+            const hh = pad(d.getHours()), mm = pad(d.getMinutes()), ss = pad(d.getSeconds());
+            const txt = hh + ':' + mm + ':' + ss;
+            if (txt !== lastHudText) {
+                lastHudText = txt;
+                clockEl.innerHTML = hh + '<span class="sep">:</span>' + mm + '<span class="sep">:</span>' + ss;
+
+                const h12 = d.getHours() % 12 === 0 ? 12 : d.getHours() % 12;
+                const ampm = d.getHours() < 12 ? 'AM' : 'PM';
+                dateEl.textContent = d.toLocaleDateString(undefined, {
+                    weekday: 'short', day: '2-digit', month: 'short', year: 'numeric'
+                }) + ' · Local';
+
+                const label = 'Black hole clock. The time is ' + h12 + ':' + mm + ' and ' + ss + ' seconds ' + ampm +
+                    '. A gold arc marks the hour, a pink arc the minute, and a cyan arc the second, orbiting the event horizon.';
+                if (label !== lastAria) {
+                    lastAria = label;
+                    canvas.setAttribute('aria-label', label);
+                }
+
+                if (d.getMinutes() !== lastLiveMin && d.getSeconds() < 3) {
+                    lastLiveMin = d.getMinutes();
+                    liveEl.textContent = 'It is ' + h12 + ':' + mm + ' ' + ampm + '.';
+                }
+            }
+        }
+
+        /* ======================================================================
+           Master render
+           ====================================================================== */
+        function render(now) {
+            const d = (now instanceof Date) ? now : new Date();
+            drawBackground();
+            drawNebula();
+            drawStars();
+            drawDisk();
+            drawCore();
+            drawPhotonRings();
+            drawHourMarks();
+            drawHands(d);
+            updateHUD(d);
+        }
+
+        /* ======================================================================
+           Loop / lifecycle
+           ====================================================================== */
+        function frame(ts) {
+            rafId = requestAnimationFrame(frame);
+            let dt = (ts - lastTs) / 1000;
+            lastTs = ts;
+            if (!isFinite(dt) || dt < 0) dt = 0;
+            if (dt > 0.1) dt = 0.1;
+            update(dt);
+            render(new Date());
+        }
+
+        function stopLoop() {
+            if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+            if (timerId !== null) { clearInterval(timerId); timerId = null; }
+        }
+
+        function startLoop() {
+            stopLoop();
+            if (!reduced) {
+                lastTs = performance.now();
+                rafId = requestAnimationFrame(frame);
+            } else {
+                // reduced motion: only repaint when the clock ticks
+                render(new Date());
+                timerId = setInterval(() => render(new Date()), 1000);
+            }
+        }
+
+        /* ======================================================================
+           Preferences & window events
+           ====================================================================== */
+        const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+        function applyMotionPref() {
+            reduced = mq.matches;
+            startLoop();
+        }
+        if (mq.addEventListener) mq.addEventListener('change', applyMotionPref);
+        else if (mq.addListener) mq.addListener(applyMotionPref);
+        const hud = document.querySelector('.hud');
+        window.addEventListener('keydown', event => {
+            if (event.code !== 'Space' || event.altKey || event.ctrlKey || event.metaKey) return;
+            event.preventDefault();
+            if (!event.repeat) hud.hidden = !hud.hidden;
+        });
+
+
+        let resizeRaf = null;
+        window.addEventListener('resize', () => {
+            if (resizeRaf) cancelAnimationFrame(resizeRaf);
+            resizeRaf = requestAnimationFrame(() => {
+                resize();
+                if (reduced) render(new Date());
+            });
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                stopLoop();
+            } else {
+                startLoop();
+            }
+        });
+
+        window.addEventListener('pagehide', stopLoop);
+
+        /* ======================================================================
+           Boot
+           ====================================================================== */
+        resize();
+        applyMotionPref();
+        setTimeout(hideHint, 12000);
+    })();
+</script>
+</body>
+</html>
