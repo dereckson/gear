@@ -1,0 +1,9 @@
+# Node
+node_modules
+package-lock.json
+.next/
+dist/
+
+# Apps compiled targets
+public/space/helios-orrery/app.js
+public/space/helios-orrery/app.css
